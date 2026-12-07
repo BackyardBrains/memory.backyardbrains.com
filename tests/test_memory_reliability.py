@@ -164,6 +164,30 @@ def test_project_and_tenant_isolation(dbclient):
         assert search_records('project-marker-88921',5,None,s,'different-user')==[]
 
 
+def test_legacy_null_search_status_keeps_scope_and_visibility(dbclient):
+    _,uid=dbclient
+    # A temporary legacy-shaped table permits NULL status without weakening
+    # the real schema's NOT NULL constraint or changing any stored captures.
+    with Session(engine) as s:
+        s.execute(text('CREATE TEMP TABLE capture ON COMMIT DROP AS SELECT * FROM public.capture WITH NO DATA'))
+        statuses=['active',None,'superseded','retracted','stale','duplicate','deleted']
+        rows=[dict(id=-(i+1),status=status,user=uid,project='spikerecorder',visibility='knowledge')
+              for i,status in enumerate(statuses)]
+        rows.extend([
+            dict(id=-20,status=None,user='different-user',project='spikerecorder',visibility='knowledge'),
+            dict(id=-21,status=None,user=uid,project='shipping',visibility='knowledge'),
+            dict(id=-22,status=None,user=uid,project='spikerecorder',visibility='operational_audit'),
+        ])
+        for row in rows:
+            row['content']=f"Decision: legacy-status-marker-883120 calibration record {row['id']}."
+        s.execute(text("""INSERT INTO capture
+            (id,raw_content,source,user_id,created_at,memory_status,revision,memory_visibility,project_slug)
+            VALUES (:id,:content,
+                    'repair-test',:user,CURRENT_TIMESTAMP,:status,1,:visibility,:project)"""),rows)
+        found=search_records('legacy-status-marker-883120',20,'spikerecorder',s,uid)
+        assert {row['capture_id'] for row in found}=={-1,-2}
+
+
 def test_patch_reindexes_new_evidence_and_keeps_revision(dbclient):
     c,uid=dbclient;note=post(c)
     r=c.patch(f"/v1/captures/{note['id']}",json=dict(raw_content='Decision: corrected-marker-77232 classroom protocol uses a violet cable.',revision_reason='Corrected cable color',expected_revision=1))

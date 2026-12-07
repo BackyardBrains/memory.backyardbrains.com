@@ -85,7 +85,10 @@ def collapse_equivalent(rows, limit):
 def search_records(q, limit, project, session, user_id, include_semantic=True, include_operational=False):
     project = normalize_project(project)
     params = dict(q=q.strip(), user_id=user_id, project=project, n=max(40, min(limit*8, 200)), limit=limit)
-    filters = "c.user_id=:user_id AND coalesce(c.memory_status,'active')='active'"
+    # Keep NULL-as-active compatibility without hiding status statistics from
+    # PostgreSQL. COALESCE badly underestimates eligible captures and can make
+    # full-text searches probe thousands of cards instead of using the GIN index.
+    filters = "c.user_id=:user_id AND (c.memory_status='active' OR c.memory_status IS NULL)"
     if project:
         filters += " AND (c.project_slug=:project OR EXISTS (SELECT 1 FROM chunk pc JOIN project p ON pc.project_id=p.id WHERE pc.capture_id=c.id AND p.slug=:project) OR EXISTS (SELECT 1 FROM memoryfactcard pm WHERE pm.source_capture_id=c.id AND pm.project_slug=:project AND pm.memory_status='active'))"
     if not include_operational:
@@ -132,8 +135,8 @@ def search_records(q, limit, project, session, user_id, include_semantic=True, i
     lexical, cards = [], []
     if qt:
         params['tsq'] = ' | '.join("'"+t+"'" for t in qt)
-        lexical = run(f"SELECT {cols},c.raw_content AS content FROM capture c WHERE {filters} AND to_tsvector('simple',coalesce(c.raw_content,'')) @@ to_tsquery('simple',:tsq) ORDER BY ts_rank_cd(to_tsvector('simple',coalesce(c.raw_content,'')),to_tsquery('simple',:tsq)) DESC,c.created_at DESC LIMIT :n")
-        cards = run(f"SELECT {cols},m.id AS card_id,m.content FROM memoryfactcard m JOIN capture c ON c.id=m.source_capture_id WHERE {filters} AND m.memory_status='active' AND {current_card_filter} AND to_tsvector('simple',coalesce(m.content,'') || ' ' || coalesce(m.aliases_text,'')) @@ to_tsquery('simple',:tsq) ORDER BY ts_rank_cd(to_tsvector('simple',coalesce(m.content,'') || ' ' || coalesce(m.aliases_text,'')),to_tsquery('simple',:tsq)) DESC,c.created_at DESC LIMIT :n")
+        lexical = run(f"SELECT {cols},c.raw_content AS content FROM capture c WHERE {filters} AND c.simple_search_vector @@ to_tsquery('simple',:tsq) ORDER BY ts_rank_cd(c.simple_search_vector,to_tsquery('simple',:tsq)) DESC,c.created_at DESC LIMIT :n")
+        cards = run(f"SELECT {cols},m.id AS card_id,m.content FROM memoryfactcard m JOIN capture c ON c.id=m.source_capture_id WHERE {filters} AND m.memory_status='active' AND {current_card_filter} AND m.simple_search_vector @@ to_tsquery('simple',:tsq) ORDER BY ts_rank_cd(m.simple_search_vector,to_tsquery('simple',:tsq)) DESC,c.created_at DESC LIMIT :n")
         # Require a reasonable share of query concepts for lexical-only candidates.
         minimum = 1 if len(qt)<=2 else (len(qt)*3+4)//5
         lexical = [r for r in lexical if sum(t in set(terms(r['raw_content'])) for t in qt)>=minimum]
