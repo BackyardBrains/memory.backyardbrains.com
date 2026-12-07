@@ -135,8 +135,8 @@ def search_records(q, limit, project, session, user_id, include_semantic=True, i
     lexical, cards = [], []
     if qt:
         params['tsq'] = ' | '.join("'"+t+"'" for t in qt)
-        lexical = run(f"SELECT {cols},c.raw_content AS content FROM capture c WHERE {filters} AND to_tsvector('simple',coalesce(c.raw_content,'')) @@ to_tsquery('simple',:tsq) ORDER BY ts_rank_cd(to_tsvector('simple',coalesce(c.raw_content,'')),to_tsquery('simple',:tsq)) DESC,c.created_at DESC LIMIT :n")
-        cards = run(f"SELECT {cols},m.id AS card_id,m.content FROM memoryfactcard m JOIN capture c ON c.id=m.source_capture_id WHERE {filters} AND m.memory_status='active' AND {current_card_filter} AND to_tsvector('simple',coalesce(m.content,'') || ' ' || coalesce(m.aliases_text,'')) @@ to_tsquery('simple',:tsq) ORDER BY ts_rank_cd(to_tsvector('simple',coalesce(m.content,'') || ' ' || coalesce(m.aliases_text,'')),to_tsquery('simple',:tsq)) DESC,c.created_at DESC LIMIT :n")
+        lexical = run(f"SELECT {cols},c.raw_content AS content FROM capture c WHERE {filters} AND c.simple_search_vector @@ to_tsquery('simple',:tsq) ORDER BY ts_rank_cd(c.simple_search_vector,to_tsquery('simple',:tsq)) DESC,c.created_at DESC LIMIT :n")
+        cards = run(f"SELECT {cols},m.id AS card_id,m.content FROM memoryfactcard m JOIN capture c ON c.id=m.source_capture_id WHERE {filters} AND m.memory_status='active' AND {current_card_filter} AND m.simple_search_vector @@ to_tsquery('simple',:tsq) ORDER BY ts_rank_cd(m.simple_search_vector,to_tsquery('simple',:tsq)) DESC,c.created_at DESC LIMIT :n")
         # Require a reasonable share of query concepts for lexical-only candidates.
         minimum = 1 if len(qt)<=2 else (len(qt)*3+4)//5
         lexical = [r for r in lexical if sum(t in set(terms(r['raw_content'])) for t in qt)>=minimum]
