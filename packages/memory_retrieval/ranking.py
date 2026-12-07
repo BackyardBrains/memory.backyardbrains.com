@@ -85,7 +85,10 @@ def collapse_equivalent(rows, limit):
 def search_records(q, limit, project, session, user_id, include_semantic=True, include_operational=False):
     project = normalize_project(project)
     params = dict(q=q.strip(), user_id=user_id, project=project, n=max(40, min(limit*8, 200)), limit=limit)
-    filters = "c.user_id=:user_id AND coalesce(c.memory_status,'active')='active'"
+    # Keep NULL-as-active compatibility without hiding status statistics from
+    # PostgreSQL. COALESCE badly underestimates eligible captures and can make
+    # full-text searches probe thousands of cards instead of using the GIN index.
+    filters = "c.user_id=:user_id AND (c.memory_status='active' OR c.memory_status IS NULL)"
     if project:
         filters += " AND (c.project_slug=:project OR EXISTS (SELECT 1 FROM chunk pc JOIN project p ON pc.project_id=p.id WHERE pc.capture_id=c.id AND p.slug=:project) OR EXISTS (SELECT 1 FROM memoryfactcard pm WHERE pm.source_capture_id=c.id AND pm.project_slug=:project AND pm.memory_status='active'))"
     if not include_operational:
