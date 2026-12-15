@@ -61,7 +61,11 @@ def active_rules(session, user_id, project=None):
     if project:
         stmt = stmt.where((Capture.policy_scope == 'global') | (Capture.project_slug == project))
     sources = session.exec(stmt.order_by(Capture.created_at.desc(), Capture.id.desc())).all()
-    curated = current_cards(session, user_id)
+    return render_rules(sources, current_cards(session, user_id))
+
+
+def render_rules(sources, curated):
+    """Render the same reviewed source versions for complete context and briefs."""
     rules = []
     for source in sources:
         cards = curated.get(source.id, [])

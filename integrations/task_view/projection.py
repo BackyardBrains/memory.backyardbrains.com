@@ -58,12 +58,14 @@ def identify(query, project, operations, profile):
     return found
 
 
-def plan(packet, rows, profile, client, query, project, operations, startup):
-    if client not in CLIENTS or startup != (client == 'claude-session'):
+def plan(packet, rows, profile, client, query, project, operations, startup, *, route='local'):
+    if route not in ('local', 'brief', 'api'):
+        return None, 'route'
+    if route == 'local' and (client not in CLIENTS or startup != (client == 'claude-session')):
         return None, 'client'
     if project != packet.get('project_slug'):
         return None, 'scope'
-    if not startup and (not project or not query.strip()):
+    if not startup and route != 'brief' and (not project or not query.strip()):
         return None, 'missing_scope_or_request'
     if startup and (query or project or operations):
         return None, 'startup_scope'
@@ -73,7 +75,7 @@ def plan(packet, rows, profile, client, query, project, operations, startup):
     if not startup and re.search(profile['force_full'], normalize(query)):
         return None, 'requested_complete'
     topics = set() if startup else identify(query, project, operations, profile)
-    if not startup and not topics:
+    if not startup and not topics and route != 'brief':
         return None, 'unknown'
     included = set(profile['core'])
     for name in topics:
@@ -139,7 +141,8 @@ def receipt(directory, client, reason, rows, result, elapsed):
         f.write(json.dumps(entry,sort_keys=True)+'\n')
 
 
-def project_packet(packet, client, query='', project=None, operations=(), startup=False, directory=HOME):
+def project_packet(packet, client, query='', project=None, operations=(), startup=False, directory=HOME,
+                   *, server_label=None):
     # Reject an invalid source even if the selector is switched off.
     rows = checked(packet)
     start = time.monotonic()
@@ -148,7 +151,8 @@ def project_packet(packet, client, query='', project=None, operations=(), startu
         profile = json.loads((directory / 'profile.json').read_text())
         if not switch or digest(profile) != switch:
             return packet
-        result, reason = plan(packet, rows, profile, client, query, project, operations, startup)
+        result, reason = plan(packet, rows, profile, client, query, project, operations, startup,
+                              route='api' if server_label is not None else 'local')
         if result is None:
             result = packet
         else:
@@ -163,7 +167,7 @@ def project_packet(packet, client, query='', project=None, operations=(), startu
     except Exception:
         result, reason = packet, 'selector_error'
     try:
-        receipt(directory, client, reason, rows, result, time.monotonic()-start)
+        receipt(directory, server_label or client, reason, rows, result, time.monotonic()-start)
     except OSError:
         return packet
     return result
