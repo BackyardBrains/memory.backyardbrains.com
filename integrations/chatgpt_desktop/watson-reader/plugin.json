@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "watson-reader",
+  "version": "1.0.0",
+  "description": "Read current BYB instructions and evidence from Watson on this Mac."
+}

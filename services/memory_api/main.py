@@ -9,7 +9,7 @@ import subprocess
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query, status
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
@@ -965,12 +965,16 @@ def memory_quality_health(session: Session = Depends(get_db_session), user_id: s
 
 @app.get('/v1/context')
 def memory_context(q: str = Query(default='',max_length=2000),
+                   view: Literal['full', 'task', 'bootstrap'] = 'full',
+                   operation: str = Query(default='', max_length=200),
                    project_slug: str | None = None,
                    client: str = Query(default='unknown',min_length=1,max_length=80),
                    session: Session = Depends(get_db_session),
                    user_id: str = Depends(get_user_from_api_key)):
     from packages.memory_retrieval.context import context_packet
-    return context_packet(session,user_id,q,project_slug,client)
+    from packages.memory_retrieval.selector import context_view
+    packet = context_packet(session, user_id, q, project_slug, client)
+    return context_view(packet, q, client, view, operation, user_id)
 
 
 @app.get('/v1/brief')
@@ -979,7 +983,7 @@ def memory_brief(q: str = Query(default='',max_length=2000),
                  client: str = Query(default='unknown',min_length=1,max_length=80),
                  session: Session = Depends(get_db_session),
                  user_id: str = Depends(get_user_from_api_key)):
-    """Standing rules, vocabulary and the records that match one request, in a few kilobytes."""
+    """Standing rules, vocabulary and records relevant to one request."""
     from packages.memory_retrieval.context import brief_packet
     return brief_packet(session,user_id,q,project_slug,client)
 

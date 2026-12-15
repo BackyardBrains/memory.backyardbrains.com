@@ -91,9 +91,8 @@ def brief_packet(session, user_id, query='', project=None, client='unknown'):
     """A context small enough for a chat assistant to read on every request.
 
     The complete packet returns every active rule in full and has grown to
-    hundreds of kilobytes, which no chat client can take in. The brief returns
-    the owner's standing rules and vocabulary whole, then only the rules and
-    records that match the request, each cut to an excerpt.
+    hundreds of kilobytes, which no chat client can take in. An enrolled brief adds reviewed clauses to the
+    standing rules, vocabulary and ranked excerpts.
     """
     project = normalize_project(project)
     policies = session.exec(select(Capture).where(
@@ -121,7 +120,7 @@ def brief_packet(session, user_id, query='', project=None, client='unknown'):
                     content=_excerpt(row.get('content') or row.get('raw_content'), limit))
 
     missing = [name for name, found in (('standing_rules', standing), ('vocabulary', vocabulary)) if not found]
-    return dict(
+    legacy = dict(
         status='incomplete' if missing else 'ok', missing=missing, mode='brief', memory_system='BYB Shared Memory', client=client,
         project_slug=project, instructions=BRIEF_CONTRACT,
         standing_rules=whole(standing), vocabulary=whole(vocabulary),
@@ -133,6 +132,8 @@ def brief_packet(session, user_id, query='', project=None, client='unknown'):
             standing=sum(1 for c in policies if c.policy_scope == 'global'),
             this_project=sum(1 for c in policies if project and c.project_slug == project)),
     )
+    from .selector import routed_brief
+    return routed_brief(session, user_id, policies, legacy, query, BRIEF_STANDING_TAG)
 
 
 def record_feedback(session,user_id,context_id,outcome,capture_ids):
