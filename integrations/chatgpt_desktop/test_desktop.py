@@ -105,15 +105,30 @@ class DesktopTests(unittest.TestCase):
     def test_only_read_tool_and_arguments(self):
         replies = self.rpc(dict(id=1, method='tools/call', params=dict(name='capture')),
                            self.call(q='x', operation='capture'), self.call(q=''), self.call(q='x' * 1001),
-                           self.call(q='x', project_slug='../path'), self.call(q='x', client='another'))
+                           self.call(q='x', project_slug='../path'), self.call(q='x', client='another'),
+                           self.call(q='x', cursor='bogus'), self.call(q='x', cursor=None),
+                           self.call(q='x', capture_id=True), self.call(q='x', capture_id=-2))
         self.assertTrue(all(r['error']['code'] == -32602 for r in replies))
 
+    def test_big_brief_and_scoped_continuation(self):
+        for keys in ({}, {'project_slug': 'sample'}):
+            args = dict(keys, q='big')
+            first = self.rpc(self.call(**args))[0]['result']
+            self.assertFalse(first['isError'])
+            page = json.loads(first['content'][0]['text'])
+            self.assertEqual(page['coverage'], 'partial')
+            self.assertTrue(page['next_cursor'])
+            self.assertGreater(page['rule_parts_remaining'], 0)
+            reply = self.rpc(self.call(**args, cursor=page['next_cursor']))[0]['result']
+            self.assertFalse(reply['isError'])
+            second = json.loads(reply['content'][0]['text'])
+            self.assertEqual(second['snapshot'], page['snapshot'])
+            self.assertEqual(second['start'], len(page['items']))
+
     def test_closed_failure_and_no_partial_text(self):
-        big, down = self.rpc(self.call(q='big'), self.call(q='down'))
-        for r in (big, down):
-            self.assertTrue(r['result']['isError'])
-            self.assertNotIn('capture_id', r['result']['content'][0]['text'])
-        self.assertIn('too large', big['result']['content'][0]['text'])
+        down = self.rpc(self.call(q='down'))[0]['result']
+        self.assertTrue(down['isError'])
+        self.assertNotIn('capture_id', down['content'][0]['text'])
 
 
 if __name__ == '__main__':
