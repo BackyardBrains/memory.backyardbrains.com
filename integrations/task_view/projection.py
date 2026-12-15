@@ -58,6 +58,27 @@ def identify(query, project, operations, profile):
     return found
 
 
+def project_selection(packet, rows, query, project, operations):
+    # Only the authenticated server computes a plan. The complete source packet
+    # travels to the local validator with a binding to this exact request.
+    meta = packet.get('project_plan')
+    if meta is None:
+        return rows
+    protocol = 'watson.project-policy.v1'
+    indices = meta['indices']
+    if (meta['protocol'] != protocol or not isinstance(indices, list) or not indices
+            or not all(type(i) is int and 0 <= i < len(rows) for i in indices)
+            or indices != sorted(set(indices)) or operations
+            or meta['binding'] != digest([protocol, project, query, operations,
+                                          checked(packet), packet['evidence'], indices])):
+        raise ValueError('invalid project plan')
+    ids = {rows[i]['capture_id'] for i in indices}
+    if any((i not in indices) and (r['capture_id'] in ids or r.get('source_project_slug')
+                                   or r.get('linked_corrections')) for i, r in enumerate(rows)):
+        raise ValueError('missing companion or restriction')
+    return [rows[i] for i in indices]
+
+
 def plan(packet, rows, profile, client, query, project, operations, startup, *, route='local'):
     if route not in ('local', 'brief', 'api'):
         return None, 'route'
@@ -88,13 +109,16 @@ def plan(packet, rows, profile, client, query, project, operations, startup, *, 
     if not included <= {r['capture_id'] for r in sources}:
         return None, 'missing_clause'
     selected = []
+    project_rows = [r for r in rows if r.get('scope') == 'project']
+    retained = {id(r) for r in project_selection(packet, project_rows, query, project, operations)}
     for r in rows:
         if r.get('scope') == 'project':
             if startup:
                 continue  # Bootstrap is never a task view. A task must fetch its own scope.
             if r.get('project_slug') != project:
                 return None, 'project_mismatch'
-            selected.append(r)
+            if id(r) in retained:
+                selected.append(r)
         elif r.get('scope') != 'global':
             return None, 'bad_scope'
         elif r['capture_id'] in included:
@@ -117,7 +141,11 @@ def plan(packet, rows, profile, client, query, project, operations, startup, *, 
                 complete_packet_verified=True, verified_rows=len(rows),
                 source_digest=digest(rows), selected_rows=len(selected),
                 selected_digest=digest(selected), clauses=selected)
-    result = {k: v for k, v in packet.items() if k != 'rules'}
+    result = {k: v for k, v in packet.items() if k not in ('rules', 'project_plan')}
+    if 'project_plan' in packet:
+        view['project_policy'] = packet['project_plan']['protocol']
+        view['verified_project_rows'] = len(project_rows)
+        view['selected_project_rows'] = len(retained)
     result.update(mode='bootstrap' if startup else 'task-view', task_view=view)
     # Never present a filtered rules envelope as complete or let evidence grant permission.
     result['instructions'] = ('Startup only. Before any work fetch current task context. ' if startup else
@@ -145,29 +173,34 @@ def project_packet(packet, client, query='', project=None, operations=(), startu
                    *, server_label=None):
     # Reject an invalid source even if the selector is switched off.
     rows = checked(packet)
+    if 'project_plan' in packet:
+        # Internal transport metadata never appears in a fallback packet.
+        original = {k: v for k, v in packet.items() if k != 'project_plan'}
+    else:
+        original = packet
     start = time.monotonic()
     try:
         switch = (directory / 'enabled').read_text().strip()
         profile = json.loads((directory / 'profile.json').read_text())
         if not switch or digest(profile) != switch:
-            return packet
+            return original
         result, reason = plan(packet, rows, profile, client, query, project, operations, startup,
                               route='api' if server_label is not None else 'local')
         if result is None:
-            result = packet
+            result = original
         else:
             rendered = json.loads(json.dumps(result, ensure_ascii=False))
             v = rendered['task_view']
             if (len(v['clauses']) != v['selected_rows'] or digest(v['clauses']) != v['selected_digest']
                     or v['source_digest'] != digest(rows) or v['policy_version'] != switch
                     or (directory / 'enabled').read_text().strip() != switch):
-                result, reason = packet, 'invalid_render'
+                result, reason = original, 'invalid_render'
     except FileNotFoundError:
-        return packet
+        return original
     except Exception:
-        result, reason = packet, 'selector_error'
+        result, reason = original, 'selector_error'
     try:
         receipt(directory, server_label or client, reason, rows, result, time.monotonic()-start)
     except OSError:
-        return packet
+        return original
     return result
