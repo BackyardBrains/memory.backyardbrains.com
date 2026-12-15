@@ -17,10 +17,15 @@ def run():
     with Session(engine) as s:
         health=memory_quality_health(session=s,user_id=user)
         pilot=pilot_metrics(s,user)
+        from packages.memory_retrieval.project_engine import refresh
+        projects=refresh(s,user)
     checks=evaluate(user_id=user)
     result=dict(checked_at=datetime.now(timezone.utc).isoformat(),health=health,retrieval=checks,
                 passed=health['status']=='ok' and checks['passed']==checks['total'])
     result['pilot']=pilot
+    if projects is not None:
+        result['project_policy']=projects
+        result['passed']=result['passed'] and not projects['quarantined']
     if pilot_active():
         real=evaluate_real(user_id=user)
         result['everyday_questions']=real

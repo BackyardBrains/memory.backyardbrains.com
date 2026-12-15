@@ -1,6 +1,7 @@
 """Opt-in adapter for an installed portable client and Claude SessionStart hook."""
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -37,6 +38,36 @@ def startup(raw):
     return json.dumps(original,ensure_ascii=False)
 
 
+def validate_scope(packet, requested):
+    if not requested:
+        return packet
+    slug = re.sub(r'[^a-z0-9]+', '-', requested.lower()).strip('-')
+    # The API echoes the original slug when applying its canonical project aliases.
+    actual = packet.get('project_slug')
+    if (not slug or not actual or (actual != slug and packet.get('requested_project') != requested)
+            or any(r.get('scope') == 'project' and r.get('project_slug') != actual
+                   for r in packet['rules']['rules'])):
+        raise ValueError('project scope mismatch')
+    packet.pop('requested_project', None)
+    return packet
+
+
+def source(client, args):
+    if args.project and not args.operation:
+        try:
+            packet = client.request('/v1/context', dict(q=args.q, client=args.client,
+                                    project_slug=args.project, view='source'))
+            if (packet.get('status') != 'ok' or not isinstance(packet.get('evidence'), list)
+                    or packet.get('mode') or packet.get('task_view')):
+                raise ValueError('invalid context')
+            client.validate_rules(packet['rules'])
+            return validate_scope(packet, args.project)
+        except Exception:
+            # Older API or malformed source. The original complete GET is authoritative.
+            pass
+    return validate_scope(client.context(args.q, args.project, args.client), args.project)
+
+
 def main():
     if sys.argv[1:] == ['--session']:
         raw = sys.stdin.read()
@@ -56,8 +87,9 @@ def main():
     parser.add_argument('--task-view',action='store_true',required=True)
     a = parser.parse_args()
     try:
-        packet = client.context(a.q, a.project, a.client)
-        result = select(packet, a.client, a.q, a.project, tuple(a.operation))
+        packet = source(client, a)
+        result = select(packet, a.client, a.q, packet.get('project_slug'), tuple(a.operation))
+        result.pop('project_plan', None)
         print(json.dumps(result,ensure_ascii=False))
         return 0
     except Exception as exc:

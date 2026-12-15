@@ -2,6 +2,10 @@
 
 This client adapter takes the authenticated portable client's complete, validated context and projects current global clauses locally. It requires an owner-specific profile, held outside source control. No service endpoint, database migration, memory classification, credential or task runner changes are involved. The browser, remote clients and existing complete-packet contracts remain separate.
 
+## Optional project selection
+
+The [project policy engine](../../docs/project-policy.md) adds a separate, owner-scoped switch for project protections and task selection. Install the current client.py and projection.py together. The remaining instructions describe the global selector and its default behavior with project selection disabled.
+
 ## Activation
 
 Install client.py, projection.py and report.py in a private task_view subdirectory alongside the existing watson_memory.py installation. Route only the explicit context --task-view command to client.py with its --task-view flag and normal scoped CLI options. The standard context command must continue to execute the original implementation. An optional --operation adds requirements. It never grants permission. A caller with unknown coverage should use the standard complete context command.

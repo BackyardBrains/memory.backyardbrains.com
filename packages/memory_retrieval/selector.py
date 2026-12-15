@@ -31,7 +31,7 @@ def enrolled(user_id):
 
 
 def context_view(packet, query, client, view, operation, user_id):
-    if view == 'full' or not enrolled(user_id):
+    if view in ('full', 'source') or not enrolled(user_id):
         return packet
     operations = tuple(s.strip() for s in operation.split(',')) if operation else ()
     return project_packet(jsonable_encoder(packet), client, query, packet['project_slug'],
@@ -65,10 +65,13 @@ def assemble(legacy, sources, profile, view, tag):
         shown.add(cid)
     # Keep independent project matches. Global matches must come from the reviewed
     # clauses above, never from a stale, unrelated or truncated semantic excerpt.
+    local = set()
     for row in legacy['rules_for_task']:
         cid = row['capture_id']
-        if cid not in sources and cid not in shown:
+        identity = (cid, row.get('rule_id'))
+        if cid not in sources and identity not in local:
             selected.append(row)
+            local.add(identity)
             shown.add(cid)
     rows = jsonable_encoder(selected)
     evidence = [r for r in legacy['evidence'] if r['capture_id'] not in sources
@@ -94,6 +97,9 @@ def routed_brief(session, user_id, policies, legacy, query, tag):
     try:
         switch = (DIRECTORY / 'enabled').read_text().strip()
     except FileNotFoundError:
+        from .project_engine import mode
+        if legacy.get('project_slug') and mode(user_id) in ('guard', 'active'):
+            return fallback(legacy)
         return legacy
     except OSError:
         return fallback(legacy)
@@ -103,7 +109,10 @@ def routed_brief(session, user_id, policies, legacy, query, tag):
             return fallback(legacy)
         # All inputs have already been restricted to the authenticated owner.
         sources = {c.id: c for c in policies if c.policy_scope == 'global'}
-        rules = render_rules(list(sources.values()), current_cards(session, user_id))
+        from .project_engine import scoped_brief
+        curated = current_cards(session, user_id)
+        rules = render_rules(list(sources.values()), curated)
+        legacy = scoped_brief(session, user_id, policies, legacy, query, curated)
         packet = dict(status='ok', rules=jsonable_encoder(rules), evidence=[],
                       project_slug=legacy['project_slug'])
         rows = checked(packet)

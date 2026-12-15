@@ -925,8 +925,8 @@ def current_rules(project_slug: str | None = None,
                   session: Session = Depends(get_db_session),
                   user_id: str = Depends(get_user_from_api_key)):
     """Return active standing instructions without a recency cutoff."""
-    from packages.memory_retrieval.curation import active_rules
-    return active_rules(session, user_id, project_slug)
+    from packages.memory_retrieval.project_engine import scoped_rules
+    return scoped_rules(session, user_id, project_slug)
 
 
 @app.get("/v1/maintenance/health")
@@ -965,7 +965,7 @@ def memory_quality_health(session: Session = Depends(get_db_session), user_id: s
 
 @app.get('/v1/context')
 def memory_context(q: str = Query(default='',max_length=2000),
-                   view: Literal['full', 'task', 'bootstrap'] = 'full',
+                   view: Literal['full', 'task', 'bootstrap', 'source'] = 'full',
                    operation: str = Query(default='', max_length=200),
                    project_slug: str | None = None,
                    client: str = Query(default='unknown',min_length=1,max_length=80),
@@ -974,6 +974,11 @@ def memory_context(q: str = Query(default='',max_length=2000),
     from packages.memory_retrieval.context import context_packet
     from packages.memory_retrieval.selector import context_view
     packet = context_packet(session, user_id, q, project_slug, client)
+    from packages.memory_retrieval.project_engine import context_policy
+    operations = tuple(s.strip() for s in operation.split(',')) if operation else ()
+    packet = context_policy(session, user_id, packet, q, operations, view)
+    if view == 'source' and project_slug and packet['project_slug'] != project_slug:
+        packet = dict(packet, requested_project=project_slug)
     return context_view(packet, q, client, view, operation, user_id)
 
 
