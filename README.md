@@ -64,6 +64,18 @@ PYTHONPATH=. uvicorn services.memory_api.main:app --host 0.0.0.0 --port 8002
 sudo systemctl restart memory.backyardbrains.com
 ```
 
+## Task list pagination
+
+`GET /v1/tasks` returns an array ordered by task ID descending. The default page
+size is 50 and the maximum is 200. To read older tasks, send `before_id` with the
+lowest ID from the previous page, keeping the same filters. Continue until an
+empty page. For example, start with `/v1/tasks?include_complete=false&limit=200`,
+then request `/v1/tasks?include_complete=false&limit=200&before_id=123` when 123
+was the lowest returned ID. The cursor is exclusive and must be a positive
+integer. New tasks inserted during the scan appear on the next fresh scan;
+they do not shift the remaining pages. Requests without `before_id` retain
+their existing behavior and response shape.
+
 ## Memory Correction API
 
 Memory captures are revision-oriented. Agents should correct stale captures through the API instead of silently rewriting the retrieval record.

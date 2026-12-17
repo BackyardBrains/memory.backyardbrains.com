@@ -1277,10 +1277,13 @@ def list_tasks(
     include_complete: bool = True,
     today_eligible: bool = False,
     limit: int = 50,
+    before_id: Annotated[int | None, Query(ge=1, description="Return task IDs below this cursor, in descending order.")] = None,
     session: Session = Depends(get_db_session),
     user_id: str = Depends(get_user_from_api_key),
 ):
     stmt = select(Task)
+    if before_id is not None:
+        stmt = stmt.where(Task.id < before_id)
     if project_slug:
         proj = session.exec(select(Project).where(Project.slug == project_slug)).first()
         if proj:
