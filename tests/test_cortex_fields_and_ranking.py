@@ -528,7 +528,8 @@ def test_cortex_migration_extends_current_head():
     assert revisions["d61015a1"] == "c4d9f8a2b731"
     assert revisions['e61015b1']=='d61015a1'
     assert revisions['g61207a1'] == 'e61015b1'
-    assert heads == {'g61207a1'}
+    assert revisions['h61218a1'] == 'g61207a1'
+    assert heads == {'h61218a1'}
 
 
 def test_watson_task_disposition_migration_maps_task_394(tmp_path):

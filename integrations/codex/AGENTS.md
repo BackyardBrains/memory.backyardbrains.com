@@ -32,6 +32,11 @@ if they are not already exported.
 - `PATCH /v1/tasks/{id}` applies `description`, `due_date` and the project
   (`project_id` or `project_slug`); an edit it cannot apply returns 422.
   Evidence still belongs in captures, not in task descriptions.
+- `POST /v1/tasks`: send `owner` (`greg`, or the agent that will do it) and a
+  project (`project_slug` or `project_id`). A task with no owner lands on
+  Greg's Cortex To Do; the response's `warnings` says when either is missing.
+  Keep `description` to a one-line action and put jump-off URLs in `links`
+  (up to 10 `{"label", "url"}`, http/https, labels of 80 characters or less).
 - A project closes only with `lifecycle_state="closed"` (or priority `Closed`).
   Status text alone never closes it; the response warns when a status reads
   like a closure and the project is still active.

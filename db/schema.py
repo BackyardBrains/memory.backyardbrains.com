@@ -7,7 +7,7 @@ and an embeddings-backed Chunk table for semantic/fuzzy retrieval via pgvector.
 from typing import List, Optional
 from datetime import datetime
 from sqlmodel import Field, SQLModel, Relationship
-from sqlalchemy import Column, Text
+from sqlalchemy import JSON, Column, Text
 from pgvector.sqlalchemy import Vector
 
 # Vector dimension: BAAI/bge-small-en-v1.5 and all-MiniLM-L6-v2 both output 384
@@ -48,6 +48,14 @@ class Task(SQLModel, table=True):
     blocker_capture_id: Optional[int] = Field(default=None, foreign_key="capture.id")
     attention_updated_at: Optional[datetime] = None
     attention_updated_by: Optional[str] = None
+    # Who acts on the task: "greg" or an agent/person name. NULL is the legacy
+    # "no owner recorded" state, which Cortex still treats as Greg's.
+    owner: Optional[str] = Field(default=None, sa_column=Column(Text))
+    # Jump-off links shown as buttons in Cortex: [{"label": str, "url": str}].
+    links: Optional[List[dict]] = Field(default=None, sa_column=Column(JSON))
+    # Set by the API on create and on every edit; NULL for rows that predate them.
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
     project_id: Optional[int] = Field(default=None, foreign_key="project.id")
     project: Optional[Project] = Relationship(back_populates="tasks")
