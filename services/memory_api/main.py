@@ -220,6 +220,8 @@ def _normalize_task_owner(value: str | None) -> str | None:
     if value is None:
         return None
     owner = " ".join(value.split())
+    # Same prose cut as the description fallback: "Greg (review)" -> "Greg".
+    owner = _OWNER_PROSE_BREAK.split(owner, maxsplit=1)[0].strip().rstrip(".;,:-").strip()
     if not owner:
         return None
     alias = owner.lower().removesuffix("@backyardbrains.com")
@@ -2152,6 +2154,11 @@ def set_task_status(
         for field in ("blocker_type", "blocker_label", "blocker_task_id", "blocker_capture_id")
     ):
         patch_values["attention_state"] = "deferred"
+    if "owner" not in patch_values and patch_values.get("description"):
+        # Keep the column in step with an edited "Owner: X" line, which Watson reads first.
+        described_owner = _owner_from_description(patch_values["description"])
+        if described_owner:
+            patch_values["owner"] = described_owner
     if "links" in patch_values:
         patch_values["links"] = [link.model_dump() for link in body.links] if body.links else None
     for field, value in patch_values.items():

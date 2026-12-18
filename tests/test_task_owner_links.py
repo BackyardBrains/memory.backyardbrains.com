@@ -128,3 +128,9 @@ def test_patch_sets_owner_and_links_clears_them_and_bumps_updated_at(client):
     assert untouched["owner"] == "greg" and untouched["links"] == links
     cleared = client.patch(f"/v1/tasks/{task_id}", json={"owner": "", "links": None}).json()
     assert cleared["owner"] is None and cleared["links"] is None
+
+
+def test_explicit_owner_prose_is_cut():
+    from services.memory_api.main import _normalize_task_owner
+    assert _normalize_task_owner("Greg (review)") == "greg"
+    assert _normalize_task_owner("server-claude. waiting on Greg") == "server-claude"
