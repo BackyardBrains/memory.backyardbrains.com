@@ -326,8 +326,15 @@ def upsert_task(
     blocker_label: Optional[str] = None,
     blocker_task_id: Optional[int] = None,
     blocker_capture_id: Optional[int] = None,
+    owner: Optional[str] = None,
+    project_slug: Optional[str] = None,
+    links: Optional[list[dict]] = None,
 ) -> str:
     """Create or update a task. Use for structured work items.
+
+    Always set owner ("greg", or the agent that will do the work) and a
+    project: a task with no owner lands on Greg's Cortex To Do. Keep the
+    description to a one-line action; links are up to 10 {"label", "url"}.
     """
     payload = {
         "description": description,
@@ -342,6 +349,9 @@ def upsert_task(
         "blocker_label": blocker_label,
         "blocker_task_id": blocker_task_id,
         "blocker_capture_id": blocker_capture_id,
+        "owner": owner,
+        "project_slug": project_slug,
+        "links": links,
     }.items():
         if value is not None:
             payload[key] = value
@@ -353,7 +363,9 @@ def upsert_task(
     )
     r.raise_for_status()
     out = r.json()
-    return f"Task created (id={out.get('id', '?')})"
+    warnings = out.get("warnings") or []
+    suffix = f" warnings: {'; '.join(warnings)}" if warnings else ""
+    return f"Task created (id={out.get('id', '?')}){suffix}"
 
 
 @mcp.tool

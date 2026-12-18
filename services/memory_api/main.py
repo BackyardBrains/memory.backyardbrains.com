@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlparse
 
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query, status
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
@@ -205,6 +206,78 @@ def _normalize_blocker_type(value: str | None) -> str | None:
     return blocker_type
 
 
+MAX_TASK_LINKS = 10
+MAX_TASK_LINK_LABEL_LENGTH = 80
+MAX_TASK_LINK_URL_LENGTH = 2048
+MAX_TASK_OWNER_LENGTH = 80
+GREG_OWNER_ALIASES = {"greg", "gagegreg", "greg gage"}
+_OWNER_LINE = re.compile(r"(?:^|\n|[.;]\s+|\]\s*)owner\s*:\s*([^\n]+)", re.IGNORECASE)
+_OWNER_PROSE_BREAK = re.compile(r"\s*\(|[.;,](?:\s|$)")
+
+
+def _normalize_task_owner(value: str | None) -> str | None:
+    """Strip an owner and fold Greg's known aliases to "greg"; blank means none."""
+    if value is None:
+        return None
+    owner = " ".join(value.split())
+    if not owner:
+        return None
+    alias = owner.lower().removesuffix("@backyardbrains.com")
+    if alias in GREG_OWNER_ALIASES:
+        return "greg"
+    if len(owner) > MAX_TASK_OWNER_LENGTH:
+        raise ValueError(f"owner must be at most {MAX_TASK_OWNER_LENGTH} characters")
+    return owner
+
+
+def _owner_from_description(description: str) -> str | None:
+    """Read a legacy "Owner: X" line, dropping prose that follows on the same line."""
+    match = _OWNER_LINE.search(description or "")
+    if not match:
+        return None
+    owner = _OWNER_PROSE_BREAK.split(match.group(1), maxsplit=1)[0].strip().rstrip(".;,:-").strip()
+    try:
+        return _normalize_task_owner(owner)
+    except ValueError:
+        return None  # Too long to be a name; leave the owner unset rather than guess.
+
+
+class TaskLinkBody(BaseModel):
+    label: str
+    url: str
+
+    @field_validator("label")
+    @classmethod
+    def _check_label(cls, value: str) -> str:
+        label = " ".join(value.split())
+        if not label:
+            raise ValueError("link label cannot be blank")
+        if len(label) > MAX_TASK_LINK_LABEL_LENGTH:
+            raise ValueError(f"link label must be at most {MAX_TASK_LINK_LABEL_LENGTH} characters")
+        return label
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str) -> str:
+        url = value.strip()
+        parsed = urlparse(url)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("link url must be an absolute http or https URL")
+        if len(url) > MAX_TASK_LINK_URL_LENGTH or any(ch.isspace() for ch in url):
+            raise ValueError("link url is not valid")
+        return url
+
+
+def _validate_task_links(value: list[TaskLinkBody] | None) -> list[TaskLinkBody] | None:
+    if value is not None and len(value) > MAX_TASK_LINKS:
+        raise ValueError(f"a task can hold at most {MAX_TASK_LINKS} links")
+    return value
+
+
+def _validate_task_owner(value: str | None) -> str | None:
+    return _normalize_task_owner(value)
+
+
 class TaskBody(BaseModel):
     description: str
     status: str = "To Do"
@@ -221,11 +294,23 @@ class TaskBody(BaseModel):
     blocker_capture_id: int | None = None
     attention_updated_at: datetime | None = None
     attention_updated_by: str | None = None
+    project_slug: str | None = None
+    owner: str | None = None
+    links: list[TaskLinkBody] | None = None
 
     _validate_state = field_validator("state")(_validate_task_state)
     _parse_due_date = field_validator("due_date", mode="before")(_parse_optional_datetime)
     _parse_snooze_until = field_validator("snooze_until", mode="before")(_parse_optional_datetime)
     _parse_attention_updated_at = field_validator("attention_updated_at", mode="before")(_parse_optional_datetime)
+    _validate_owner = field_validator("owner")(_validate_task_owner)
+    _validate_links = field_validator("links")(_validate_task_links)
+
+    @field_validator("description")
+    @classmethod
+    def _require_description(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("description cannot be blank")
+        return value
 
     @model_validator(mode="after")
     def normalize_attention_fields(self):
@@ -264,11 +349,15 @@ class TaskStatusBody(BaseModel):
     blocker_capture_id: int | None = None
     attention_updated_at: datetime | None = None
     attention_updated_by: str | None = None
+    owner: str | None = None
+    links: list[TaskLinkBody] | None = None
 
     _validate_state = field_validator("state")(_validate_task_state)
     _parse_due_date = field_validator("due_date", mode="before")(_parse_optional_datetime)
     _parse_snooze_until = field_validator("snooze_until", mode="before")(_parse_optional_datetime)
     _parse_attention_updated_at = field_validator("attention_updated_at", mode="before")(_parse_optional_datetime)
+    _validate_owner = field_validator("owner")(_validate_task_owner)
+    _validate_links = field_validator("links")(_validate_task_links)
 
     @model_validator(mode="after")
     def normalize_attention_fields(self):
@@ -1982,10 +2071,28 @@ def create_task(
     session: Session = Depends(get_db_session),
     user_id: str = Depends(get_user_from_api_key),
 ):
+    warnings = []
+    project_id = body.project_id
+    project_slug = (body.project_slug or "").strip()
+    if project_slug:
+        # POST used to ignore project_slug, so an unknown one warns instead of failing.
+        project = session.exec(select(Project).where(Project.slug == project_slug)).first()
+        if not project:
+            warnings.append(f"project_slug '{project_slug}' not found; the task was saved without that project.")
+        elif project_id not in (None, project.id):
+            raise HTTPException(status_code=422, detail="project_id and project_slug name different projects")
+        else:
+            project_id = project.id
+    owner = body.owner or _owner_from_description(body.description)
+    now = _utcnow()
     task = Task(
         description=body.description,
         status=body.status,
-        project_id=body.project_id,
+        project_id=project_id,
+        owner=owner,
+        links=[link.model_dump() for link in body.links] if body.links else None,
+        created_at=now,
+        updated_at=now,
         due_date=body.due_date,
         snooze_until=body.snooze_until,
         draft_text=body.draft_text,
@@ -2003,7 +2110,13 @@ def create_task(
     session.add(task)
     session.commit()
     session.refresh(task)
-    return task
+    # Missing project or owner is accepted for older callers, but said out loud:
+    # Cortex files the task as "Unfiled" and treats an ownerless task as Greg's.
+    if task.project_id is None:
+        warnings.append("project missing: the task shows as Unfiled. Send project_slug or project_id.")
+    if not task.owner:
+        warnings.append("owner missing: Cortex puts tasks with no owner on Greg's To Do. Send owner ('greg' or the agent that will do it).")
+    return {**task.model_dump(), "warnings": warnings}
 
 
 @app.patch("/v1/tasks/{task_id}")
@@ -2039,8 +2152,11 @@ def set_task_status(
         for field in ("blocker_type", "blocker_label", "blocker_task_id", "blocker_capture_id")
     ):
         patch_values["attention_state"] = "deferred"
+    if "links" in patch_values:
+        patch_values["links"] = [link.model_dump() for link in body.links] if body.links else None
     for field, value in patch_values.items():
         setattr(task, field, value)
+    task.updated_at = _utcnow()
     if TASK_ATTENTION_FIELDS.intersection(patch_values) and "attention_updated_at" not in patch_values:
         task.attention_updated_at = _utcnow()
     if TASK_ATTENTION_FIELDS.intersection(patch_values) and "attention_updated_by" not in patch_values:
