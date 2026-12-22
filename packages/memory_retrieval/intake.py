@@ -4,6 +4,20 @@ import json
 import re
 
 VISIBILITIES = {"knowledge", "policy", "operational_audit", "automation_heartbeat"}
+# A coach:watson note becomes a rule for every assistant. Receipts and status
+# reports that merely carry the tag stay searchable evidence, unless they also
+# state a rule. A caller can always set memory_visibility itself.
+RULE_MARK = re.compile(
+    r"\[[^\]\n]*\b(?:standing|rules?|rulings?|corrections?|clarifications?|directions?|directives?|decisions?|"
+    r"selected|authorizations?|preferences?|holds?|constraints?|policy|protocol|vocabulary|approval|"
+    r"closed-topic|supersedes)\b[^\]\n]*\]|\bHARD\b|\brule for\b|"
+    r"\b(?:standing (?:rule|decision|instruction|order)|(?:decision|correction|rule):)", re.I)
+REPORT_MARK = re.compile(
+    r"\[[^\]\n]*\b(?:status|completed|outcome|delivered|deployed|research|finding|expense|receipts?|"
+    r"blocker|open-questions|launched|email-drafted|letter-signed|simulated-review|tool-failure|"
+    r"dashboard-bug|artifact|access-control)\b[^\]\n]*\]|"
+    r"\bPatsy\b.{0,60}\b(?:booked|authorised|held|checked|fixed|did not book|alert|no writes|receipts)\b|"
+    r"\b(?:shopify-balance-daily|xero-drafts-odd-dates)\b", re.I | re.S)
 PROJECT_ALIASES = {"spike-recorder": "spikerecorder", "spike-recorder-app": "spikerecorder", "spike-recorder-spikerbot": "spikerecorder", "spikerbot": "spikerbot", "byb-shipping-app-shop-backyardbrains-com": "byb-shipping"}
 
 def project_slug(value):
@@ -30,8 +44,12 @@ def classify(raw, source, source_type=None):
     # Imported documents and daily run receipts can quote coach tags without
     # themselves being standing instructions. Keep their evidence searchable.
     prefix = raw[:300].lower()
-    if 'coach:watson' in prefix or ('[memory-protocol]' in prefix and 'standing order' in raw.lower()):
+    if '[memory-protocol]' in prefix and 'standing order' in raw.lower():
         return 'policy'
+    if 'coach:watson' in prefix:
+        opening = raw[:400]
+        report = REPORT_MARK.search(opening) and not RULE_MARK.search(opening)
+        return 'knowledge' if report else 'policy'
     return "knowledge"
 
 def intake_metadata(raw, source, *, source_event_id=None, event_type=None, idempotency_key=None, source_path=None, observed_at=None, source_type=None, visibility=None, project=None, policy_scope=None):
