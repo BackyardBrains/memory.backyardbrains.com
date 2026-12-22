@@ -211,6 +211,25 @@ def test_stale_expected_revision_rejected(dbclient):
 def test_intake_routing(raw,source,expected): assert classify(raw,source)==expected
 
 
+@pytest.mark.parametrize('raw,expected',[
+ ('coach:watson 2026-10-25 Patsy booked Example Cafe $21.81 as an unpaid Xero bill, receipt attached.','knowledge'),
+ ('coach:watson [project: accounting] shopify-balance-daily: clean, no writes.','knowledge'),
+ ('[project: x][coach:watson][status][release][follows 1] The build shipped.','knowledge'),
+ ('[coach:watson][status][decision] Greg: always ship the test build first.','policy'),
+ ('coach:watson HARD Greg: Patsy booked this twice. Never book personal lessons.','policy'),
+ ('[coach:watson][status] Greg: say settings, not the button. Rule for book wording.','policy'),
+ ('[coach:watson][project: x] Greg rejected marketing in the interface.','policy'),
+ ('[coach:watson][standing-rules][global] Never send email.','policy')])
+def test_receipts_with_the_coach_tag_are_not_rules(raw,expected):
+    assert classify(raw,'server-claude')==expected
+
+
+def test_caller_can_still_choose_visibility():
+    raw='coach:watson 2026-10-25 Patsy booked Example Cafe.'
+    assert intake_metadata(raw,'x')['memory_visibility']=='knowledge'
+    assert intake_metadata(raw,'x',visibility='policy')['memory_visibility']=='policy'
+
+
 def test_fusion_one_result_per_capture_and_all_match_evidence():
     r=dict(capture_id=12,raw_content='classroom amplifier calibration',content='classroom amplifier calibration')
     got=fuse([('lexical',1,[r,r]),('card_lexical',1,[r]),('semantic',1,[r,r])],5,'classroom calibration')

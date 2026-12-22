@@ -72,6 +72,18 @@ class CheckView(unittest.TestCase):
     def test_new_global(self):
         self.packet['rules']['rules'].append(dict(self.g[1],capture_id=999))
         self.packet['rules']['total']+=1
+        v=self.call()['task_view']
+        self.assertEqual([r['capture_id'] for r in v['clauses']],[1,2,5,999])
+        self.assertEqual(v['clauses'][-1]['content'],'source 2')
+        self.assertEqual(v['unreviewed_rows'],1)
+
+    def test_new_global_cannot_hide_a_missing_or_edited_one(self):
+        self.packet['rules']['rules'].append(dict(self.g[1],capture_id=999))
+        self.g[2]['content']='edited'
+        self.packet['rules']['total']+=1
+        self.assertIs(self.call(),self.packet)
+        self.packet['rules']['rules'].remove(self.g[2])
+        self.packet['rules']['total']-=1
         self.assertIs(self.call(),self.packet)
 
     def test_invalid_context(self):

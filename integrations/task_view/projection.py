@@ -1,4 +1,5 @@
 """Read-only, versioned projection of a complete Watson context, for opted-in clients."""
+from collections import Counter
 import hashlib
 import json
 import os
@@ -103,9 +104,12 @@ def plan(packet, rows, profile, client, query, project, operations, startup, *, 
         included.update(profile['links'][name])
     sources = [r for r in rows if r.get('scope') == 'global']
     # Fingerprint all fields, including revision and the distinct reviewed projections of one source.
-    # A new, missing or edited global record forces full context pending review.
-    if sorted(digest(r) for r in sources) != profile['index']:
+    # A missing or edited reviewed record forces full context pending review. A new record is not yet
+    # linked to a topic, so it joins every view in full until the profile is reviewed.
+    reviewed = Counter(profile['index'])
+    if reviewed - Counter(digest(r) for r in sources):
         return None, 'global_change'
+    unreviewed = {id(r) for r in sources if digest(r) not in reviewed}
     if not included <= {r['capture_id'] for r in sources}:
         return None, 'missing_clause'
     selected = []
@@ -121,6 +125,8 @@ def plan(packet, rows, profile, client, query, project, operations, startup, *, 
                 selected.append(r)
         elif r.get('scope') != 'global':
             return None, 'bad_scope'
+        elif id(r) in unreviewed:
+            selected.append(r)
         elif r['capture_id'] in included:
             end = profile.get('prefix_chars', {}).get(str(r['capture_id']))
             if end is not None:
@@ -140,6 +146,7 @@ def plan(packet, rows, profile, client, query, project, operations, startup, *, 
                 client=client, topics=sorted(topics), policy_version=digest(profile),
                 complete_packet_verified=True, verified_rows=len(rows),
                 source_digest=digest(rows), selected_rows=len(selected),
+                unreviewed_rows=len(unreviewed),
                 selected_digest=digest(selected), clauses=selected)
     result = {k: v for k, v in packet.items() if k not in ('rules', 'project_plan')}
     if 'project_plan' in packet:
